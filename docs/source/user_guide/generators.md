@@ -42,7 +42,9 @@ its cache. Remote path objects that provide `open` and `joinpath` can work witho
 filesystem name. It reads the entire file and closes the handle before decoding. For incremental
 reads, open the file yourself and pass the handle. You are responsible for closing any
 reader or socket you supply. Standard binary file objects are read through the open handle,
-even if they also implement the path protocol.
+even if they also implement the path protocol. An object that implements `os.PathLike` and
+does not derive from a standard binary file class follows the path rules even if it also
+provides `read`. To select its reader explicitly, pass a wrapper exposing just `read`.
 
 ```python
 from space_packet_parser.xarr import create_dataset

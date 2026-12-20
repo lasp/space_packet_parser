@@ -69,6 +69,26 @@ def test_gzip_over_pipe_uses_sequential_reads():
         assert not reader.closed
 
 
+def test_gzip_over_seekable_reader_without_descriptor():
+    class MemorySource:
+        def __init__(self, data):
+            self.data = io.BytesIO(data)
+
+        def read(self, size=-1):
+            return self.data.read(size)
+
+        def seek(self, offset, whence=0):
+            return self.data.seek(offset, whence)
+
+        def tell(self):
+            return self.data.tell()
+
+    source = MemorySource(gzip.compress(PACKET * 2))
+    with gzip.GzipFile(fileobj=source) as stream:
+        assert list(ccsds_generator(stream)) == [PACKET, PACKET]
+        assert not stream.closed
+
+
 def test_clean_eof_with_prefix():
     assert list(ccsds_generator(ShortReader(b"xy" + PACKET), skip_header_bytes=2)) == [PACKET]
     with pytest.warns(UserWarning, match="header"):

@@ -160,7 +160,8 @@ def _is_pipe(reader: object) -> bool:
         return False
     try:
         return stat.S_ISFIFO(os.fstat(reader.fileno()).st_mode)
-    except (OSError, ValueError):
+    except (AttributeError, OSError, ValueError):
+        # A wrapper's fileno() can delegate to a reader without a descriptor interface.
         return False
 
 
