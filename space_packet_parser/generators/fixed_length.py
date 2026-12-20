@@ -2,14 +2,14 @@
 
 import socket
 import time
+import warnings
 from collections.abc import Iterator
-from typing import BinaryIO
 
-from space_packet_parser.generators.utils import _print_progress, _setup_binary_reader
+from space_packet_parser.generators.utils import BinaryReader, _print_progress, _setup_binary_reader
 
 
 def fixed_length_generator(
-    binary_data: BinaryIO | socket.socket | bytes,
+    binary_data: BinaryReader | socket.socket | bytes,
     *,
     packet_length_bytes: int,
     buffer_read_size_bytes: int | None = None,
@@ -19,7 +19,7 @@ def fixed_length_generator(
 
     Parameters
     ----------
-    binary_data : Union[BinaryIO, socket.socket, bytes]
+    binary_data : Union[BinaryReader, socket.socket, bytes]
         Binary data source.
     packet_length_bytes : int
         Number of bytes per packet to yield.
@@ -33,6 +33,8 @@ def fixed_length_generator(
     bytes
         Fixed-length packet bytes.
     """
+    if packet_length_bytes <= 0:
+        raise ValueError("packet_length_bytes must be positive")
     n_bytes_parsed = 0  # Keep track of how many bytes we have parsed
     n_packets_parsed = 0  # Keep track of how many packets we have parsed
     read_buffer, total_length_bytes, read_bytes_from_source, buffer_read_size_bytes = _setup_binary_reader(
@@ -60,6 +62,11 @@ def fixed_length_generator(
             if not result:
                 break
             read_buffer += result
+        remaining = len(read_buffer) - current_pos
+        if remaining < packet_length_bytes:
+            if remaining:
+                warnings.warn(f"Discarding {remaining} bytes of an incomplete fixed-length packet.")
+            break
         packet_bytes = read_buffer[current_pos : current_pos + packet_length_bytes]
         current_pos += packet_length_bytes
         n_packets_parsed += 1

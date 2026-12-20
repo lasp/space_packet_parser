@@ -8,7 +8,6 @@ parsed content from the data field. This generator is useful for debugging and p
 to other parsing functions.
 """
 
-import io
 import logging
 import socket
 import time
@@ -17,7 +16,7 @@ from collections.abc import Iterator
 from enum import IntEnum
 
 from space_packet_parser.common import SpacePacket
-from space_packet_parser.generators.utils import _print_progress, _setup_binary_reader
+from space_packet_parser.generators.utils import BinaryReader, _print_progress, _setup_binary_reader
 
 logger = logging.getLogger(__name__)
 
@@ -240,7 +239,7 @@ class CCSDSPacket(SpacePacket):
 
 
 def ccsds_generator(
-    binary_data: io.BufferedIOBase | io.RawIOBase | socket.socket | bytes,
+    binary_data: BinaryReader | socket.socket | bytes,
     *,
     buffer_read_size_bytes: int | None = None,
     show_progress: bool = False,
@@ -257,11 +256,11 @@ def ccsds_generator(
 
     Parameters
     ----------
-    binary_data : Union[io.BufferedIOBase, io.RawIOBase, socket.socket, bytes]
+    binary_data : Union[BinaryReader, socket.socket, bytes]
         Binary data source containing CCSDSPackets.
     buffer_read_size_bytes : int, optional
         Number of bytes to read from e.g. a BufferedReader or socket binary data source on each read attempt.
-        If None, defaults to 4096 bytes from a socket, -1 (full read) from a file.
+        Defaults to 4096 bytes for streams and sockets, or -1 (full read) for standard seekable files.
     show_progress : bool
         Default False.
         If True, prints a status bar. Note that for socket sources, the percentage will be zero until the generator
@@ -326,14 +325,18 @@ def ccsds_generator(
             if not result:  # If there is verifiably no more data to add, break
                 break
             read_buffer += result
-        # Skip the header bytes
-        current_pos += skip_header_bytes
-        if len(read_buffer) - current_pos < header_length_bytes:
+        # Check for clean EOF before consuming any per-record prefix.
+        remaining = len(read_buffer) - current_pos
+        if not remaining:
+            break
+        if remaining < skip_header_bytes + header_length_bytes:
             warnings.warn(
-                f"{len(read_buffer) - current_pos} bytes left to read is not enough to read "
-                f"a CCSDS header ({header_length_bytes} bytes), ending generator with leftover bytes."
+                f"{remaining} bytes left to read is not enough to read "
+                f"a CCSDS header ({header_length_bytes} bytes) with {skip_header_bytes} prefix bytes, "
+                "ending generator with leftover bytes."
             )
             break
+        current_pos += skip_header_bytes
 
         # per the CCSDS spec
         # 4.1.3.5.3 The length count C shall be expressed as:

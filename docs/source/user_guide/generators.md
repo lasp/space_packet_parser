@@ -18,6 +18,35 @@ CCSDS packet structures. The CCSDS header information (`VERSION`, `TYPE`, `APID`
 required by XTCE. You can define XTCE packet structures for any binary format and use a custom or
 built-in generator to yield those packets for parsing.
 
+## Reading files and streams
+
+Pass the built-in generators raw `bytes`, a socket, or a blocking binary reader. Its
+`read(n)` method must return up to `n` bytes and return `b""` at end of input. Short reads
+are fine. The generators join fragments across reads, including any line feeds within a
+packet. CCSDS and fixed-length generators warn and drop an incomplete final record.
+
+- Standard seekable binary files are measured, rewound and read in full by default.
+  Other readers that report seek support can also be measured and rewound, but
+  receive positive read sizes by default.
+- Streams without a known length, such as a response body, start at the current position
+  and read up to 4096 bytes at a time until EOF. Sockets use the same default.
+- Set `buffer_read_size_bytes` to a positive number to change the request size. Smaller
+  reads reduce the size of each allocation but require more calls. This setting does
+  not cap the total memory used by the parser or the resulting dataset.
+
+`create_dataset` accepts a single source or an iterable of sources. It also accepts paths.
+For a path with its own `open` method it uses `open("rb")`, allowing the path to manage
+its cache. It reads the entire file and closes the handle before decoding. For incremental
+reads, open the file yourself and pass the handle. You are responsible for closing any
+reader or socket you supply.
+
+```python
+from space_packet_parser.xarr import create_dataset
+
+with open("telemetry.bin", "rb") as source:
+    datasets = create_dataset(source, "packets.xml", generator_kwargs={"buffer_read_size_bytes": 65536})
+```
+
 ## Built-in Generators
 
 ### CCSDS Generator

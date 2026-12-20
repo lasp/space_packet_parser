@@ -19,9 +19,8 @@ udp_generator : Iterator[UDPPacketBytes]
 import socket
 import time
 from collections.abc import Iterator
-from typing import BinaryIO
 
-from space_packet_parser.generators.utils import _print_progress, _setup_binary_reader
+from space_packet_parser.generators.utils import BinaryReader, _print_progress, _setup_binary_reader
 
 
 class UDPPacketBytes(bytes):
@@ -181,7 +180,7 @@ def create_udp_packet(
 
 
 def udp_generator(
-    binary_data: BinaryIO | socket.socket | bytes,
+    binary_data: BinaryReader | socket.socket | bytes,
     *,
     buffer_read_size_bytes: int | None = None,
     show_progress: bool = False,
@@ -193,11 +192,11 @@ def udp_generator(
 
     Parameters
     ----------
-    binary_data : Union[BinaryIO, socket.socket, bytes]
+    binary_data : Union[BinaryReader, socket.socket, bytes]
         Binary data source containing UDP packets. Can be a file-like object, socket, or bytes.
     buffer_read_size_bytes : int, optional
         Number of bytes to read from e.g. a BufferedReader or socket binary data source on each read attempt.
-        If None, defaults to 4096 bytes from a socket, -1 (full read) from a file.
+        Defaults to 4096 bytes for streams and sockets, or -1 (full read) for standard seekable files.
     show_progress : bool
         Default False.
         If True, prints a status bar. Note that for socket sources, the percentage will be zero until the generator
