@@ -42,6 +42,13 @@ def _read_packet_file(packet_file) -> bytes | BinaryReader | socket.socket:
     raise OSError(f"Unable to open and read packet_file type: {type(packet_file)}")
 
 
+@_read_packet_file.register(io.BufferedIOBase)
+@_read_packet_file.register(io.RawIOBase)
+def _read_packet_file_filelike(packet_file: io.BufferedIOBase | io.RawIOBase) -> BinaryReader:
+    """Use the caller's open handle even if it also implements the path protocol."""
+    return packet_file
+
+
 @_read_packet_file.register
 def _read_packet_file_bytes(packet_file: bytes) -> bytes:
     """bytes input, return as-is."""

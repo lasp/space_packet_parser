@@ -115,6 +115,36 @@ def test_dataset_binary_source(reader, test_data_dir):
         assert not source.closed
 
 
+@pytest.mark.parametrize("buffered", [True, False])
+def test_dataset_open_binary_handle_with_path(buffered, tmp_path, test_data_dir):
+    named_path = tmp_path / "named"
+    named_path.write_bytes(b"\x00\x00\x00\x02")
+    source_path = tmp_path / "source"
+    source_path.write_bytes(b"\x00\x00\x0a\x01")
+
+    class NamedHandle:
+        def __fspath__(self):
+            return str(named_path)
+
+    class NamedBuffer(NamedHandle, io.BytesIO):
+        pass
+
+    class NamedRawFile(NamedHandle, io.FileIO):
+        pass
+
+    handle = NamedBuffer(source_path.read_bytes()) if buffered else NamedRawFile(source_path, "rb")
+    with handle:
+        result = xarr.create_dataset(
+            handle,
+            test_data_dir / "test_xtce_4byte.xml",
+            packet_bytes_generator=fixed_length_generator,
+            generator_kwargs={"packet_length_bytes": 4},
+            parse_bytes_kwargs={"root_container_name": "PKT_CONTAINER"},
+        )
+        assert result[0]["PKT_VALUE"].values.tolist() == [2561]
+        assert not handle.closed
+
+
 def test_empty_source_with_progress(capsys):
     assert list(ccsds_generator(io.BytesIO(), show_progress=True)) == []
     assert "100%" in capsys.readouterr().out

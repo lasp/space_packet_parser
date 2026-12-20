@@ -38,7 +38,8 @@ packet. CCSDS and fixed-length generators warn and drop an incomplete final reco
 For a path with its own `open` method it uses `open("rb")`, allowing the path to manage
 its cache. It reads the entire file and closes the handle before decoding. For incremental
 reads, open the file yourself and pass the handle. You are responsible for closing any
-reader or socket you supply.
+reader or socket you supply. Standard binary file objects are read through the open handle,
+even if they also implement the path protocol.
 
 ```python
 from space_packet_parser.xarr import create_dataset
