@@ -1,9 +1,12 @@
 """Packet boundaries and ownership must be independent of how a binary source is read."""
 
+import errno
 import gzip
 import io
 import os
+import tempfile
 from itertools import islice
+from types import SimpleNamespace
 
 import pytest
 
@@ -58,15 +61,39 @@ def test_live_pipe_reads_past_initial_pending_bytes():
         assert not reader.closed
 
 
-def test_gzip_over_pipe_uses_sequential_reads():
+@pytest.mark.parametrize("wrapped", [False, True], ids=["direct", "wrapped"])
+def test_gzip_over_pipe_uses_sequential_reads(wrapped):
     rfd, wfd = os.pipe()
     with os.fdopen(rfd, "rb", buffering=0) as reader:
         with os.fdopen(wfd, "wb") as writer:
             writer.write(gzip.compress(PACKET * 2))
         with gzip.GzipFile(fileobj=reader) as stream:
-            assert list(ccsds_generator(stream)) == [PACKET, PACKET]
+            source = stream
+            if wrapped:
+                source = SimpleNamespace(
+                    read=stream.read, seek=stream.seek, seekable=stream.seekable, fileno=stream.fileno
+                )
+            assert list(ccsds_generator(source)) == [PACKET, PACKET]
             assert not stream.closed
         assert not reader.closed
+
+
+def test_spooled_file_stays_in_memory(monkeypatch):
+    with tempfile.SpooledTemporaryFile(max_size=1024) as source:
+        source.write(PACKET)
+        source.seek(0)
+        monkeypatch.setattr(source, "rollover", lambda: pytest.fail("Unexpected disk rollover"))
+        assert list(ccsds_generator(source)) == [PACKET]
+
+
+def test_descriptor_io_error_propagates():
+    class Reader(io.BytesIO):
+        def fileno(self):
+            raise OSError(errno.ENOSPC, "disk full during rollover")
+
+    with Reader(PACKET) as source, pytest.raises(OSError, match="disk full") as error:
+        list(ccsds_generator(source))
+    assert error.value.errno == errno.ENOSPC
 
 
 def test_gzip_over_seekable_reader_without_descriptor():

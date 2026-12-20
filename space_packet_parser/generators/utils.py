@@ -1,11 +1,13 @@
 """Utility functions for building packet generators."""
 
 import datetime as dt
+import errno
 import io
 import logging
 import os
 import socket
 import stat
+import tempfile
 import time
 from contextlib import AbstractContextManager
 from functools import singledispatch
@@ -156,12 +158,23 @@ def _setup_binary_reader(binary_data, buffer_read_size_bytes=None) -> tuple:
 
 def _is_pipe(reader: object) -> bool:
     # Windows pipe descriptors can report seek support, and wrappers can forward that claim.
-    if not isinstance(reader, (io.BufferedIOBase, io.RawIOBase)):
+    try:
+        fileno = getattr(reader, "fileno", None)
+        # A spooled file's fileno() forces a disk rollover, even when forwarded by a wrapper.
+        if not callable(fileno) or isinstance(getattr(fileno, "__self__", None), tempfile.SpooledTemporaryFile):
+            return False
+        fd = fileno()
+    except (AttributeError, NotImplementedError, TypeError, ValueError):
+        # Includes io.UnsupportedOperation and wrappers delegating to a reader without fileno.
+        return False
+    except OSError as exc:
+        # A failed rollover can leave the reader empty. Preserve the underlying I/O error.
+        if exc.errno not in (None, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise
         return False
     try:
-        return stat.S_ISFIFO(os.fstat(reader.fileno()).st_mode)
-    except (AttributeError, OSError, ValueError):
-        # A wrapper's fileno() can delegate to a reader without a descriptor interface.
+        return stat.S_ISFIFO(os.fstat(fd).st_mode)
+    except (OSError, OverflowError, TypeError, ValueError):
         return False
 
 
