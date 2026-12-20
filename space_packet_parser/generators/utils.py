@@ -3,12 +3,15 @@
 import datetime as dt
 import io
 import logging
+import os
 import socket
+import stat
 import time
+from contextlib import AbstractContextManager
 from functools import singledispatch
 from os import PathLike
 from pathlib import Path
-from typing import Protocol
+from typing import BinaryIO, Protocol, TypeGuard
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +22,18 @@ class BinaryReader(Protocol):
     def read(self, size: int, /) -> bytes: ...
 
 
+class OpenablePath(Protocol):
+    """A path with an opener that need not expose a local filesystem name."""
+
+    def open(self, mode: str, /) -> AbstractContextManager[BinaryIO]: ...
+
+    def joinpath(self, *parts: str) -> "OpenablePath": ...
+
+
+def _has_path_opener(source: object) -> TypeGuard[OpenablePath]:
+    return callable(getattr(source, "open", None)) and callable(getattr(source, "joinpath", None))
+
+
 @singledispatch
 def _read_packet_file(packet_file) -> bytes | BinaryReader | socket.socket:
     """Read a packet file or file-like object and return an object suitable for passing to a generator.
@@ -27,7 +42,7 @@ def _read_packet_file(packet_file) -> bytes | BinaryReader | socket.socket:
 
     Parameters
     ----------
-    packet_file : Union[str, PathLike, BinaryReader, socket.socket, bytes]
+    packet_file : Union[str, PathLike, OpenablePath, BinaryReader, socket.socket, bytes]
 
     Notes
     -----
@@ -39,14 +54,10 @@ def _read_packet_file(packet_file) -> bytes | BinaryReader | socket.socket:
         callable(getattr(packet_file, "read", None)) and not isinstance(packet_file, io.TextIOBase)
     ):
         return packet_file
+    if _has_path_opener(packet_file):
+        with packet_file.open("rb") as f:
+            return f.read()
     raise OSError(f"Unable to open and read packet_file type: {type(packet_file)}")
-
-
-@_read_packet_file.register(io.BufferedIOBase)
-@_read_packet_file.register(io.RawIOBase)
-def _read_packet_file_filelike(packet_file: io.BufferedIOBase | io.RawIOBase) -> BinaryReader:
-    """Use the caller's open handle even if it also implements the path protocol."""
-    return packet_file
 
 
 @_read_packet_file.register
@@ -75,8 +86,11 @@ def _read_packet_file_path(packet_file: Path) -> bytes:
 
 
 @_read_packet_file.register
-def _read_packet_file_pathlike(packet_file: PathLike) -> bytes:
+def _read_packet_file_pathlike(packet_file: PathLike) -> bytes | BinaryReader:
     """Use a path's own opener so its close hook can release any local cache."""
+    if isinstance(packet_file, (io.BufferedIOBase, io.RawIOBase)):
+        # Explicitly prefer an open handle regardless of the order of its base classes.
+        return packet_file
     opener = getattr(packet_file, "open", None)
     if callable(opener):
         with opener("rb") as f:
@@ -118,14 +132,17 @@ def _setup_binary_reader(binary_data, buffer_read_size_bytes=None) -> tuple:
     total_length_bytes = None
     seekable = getattr(binary_data, "seekable", None)
     seek = getattr(binary_data, "seek", None)
-    if callable(seekable) and callable(seek) and seekable():
+    if callable(seekable) and callable(seek):
         try:
-            total_length_bytes = seek(0, io.SEEK_END)
+            measure = seekable() and not _is_pipe(binary_data)
+            if measure:
+                total_length_bytes = seek(0, io.SEEK_END)
         except (io.UnsupportedOperation, NotImplementedError):
             # Some streams support absolute seeks but cannot seek relative to EOF.
             pass
         else:
-            seek(0, io.SEEK_SET)
+            if measure:
+                seek(0, io.SEEK_SET)
 
     # Only standard files are guaranteed to accept -1 for an unbounded read.
     standard_file = total_length_bytes is not None and isinstance(binary_data, (io.BufferedIOBase, io.RawIOBase))
@@ -135,6 +152,16 @@ def _setup_binary_reader(binary_data, buffer_read_size_bytes=None) -> tuple:
     logger.info("Creating packet generator from a reader. Total length in bytes: %s", total_length_bytes)
     reader = read if standard_file else read_binary
     return b"", total_length_bytes, reader, buffer_read_size_bytes
+
+
+def _is_pipe(reader: object) -> bool:
+    # Windows pipe descriptors can report seek support, and wrappers can forward that claim.
+    if not isinstance(reader, (io.BufferedIOBase, io.RawIOBase)):
+        return False
+    try:
+        return stat.S_ISFIFO(os.fstat(reader.fileno()).st_mode)
+    except (OSError, ValueError):
+        return False
 
 
 @_setup_binary_reader.register

@@ -17,12 +17,12 @@ from os import PathLike
 
 from space_packet_parser.exceptions import UnrecognizedPacketTypeError
 from space_packet_parser.generators import ccsds_generator
-from space_packet_parser.generators.utils import BinaryReader, _read_packet_file
+from space_packet_parser.generators.utils import BinaryReader, OpenablePath, _has_path_opener, _read_packet_file
 from space_packet_parser.xtce import definitions, encodings, parameter_types
 
 logger = logging.getLogger(__name__)
 
-ReadableBinaryPacket = str | PathLike | BinaryReader | socket.socket | bytes
+ReadableBinaryPacket = str | PathLike | OpenablePath | BinaryReader | socket.socket | bytes
 
 
 def _min_dtype_for_encoding(data_encoding: encodings.DataEncoding):
@@ -177,7 +177,11 @@ def create_dataset(
         xtce_packet_definition = definitions.XtcePacketDefinition.from_xtce(xtce_packet_definition)
 
     # A single file can also be iterable. Its lines are not packet boundaries.
-    if isinstance(packet_files, (str, PathLike, bytes, socket.socket)) or callable(getattr(packet_files, "read", None)):
+    if (
+        isinstance(packet_files, (str, PathLike, bytes, socket.socket))
+        or callable(getattr(packet_files, "read", None))
+        or _has_path_opener(packet_files)
+    ):
         packet_files = [packet_files]
 
     # Set up containers to store our data

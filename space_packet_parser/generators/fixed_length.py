@@ -66,6 +66,10 @@ def fixed_length_generator(
         if remaining < packet_length_bytes:
             if remaining:
                 warnings.warn(f"Discarding {remaining} bytes of an incomplete fixed-length packet.")
+            elif total_length_bytes is not None:
+                warnings.warn(
+                    f"Reached EOF after {n_bytes_parsed} bytes, before the expected {total_length_bytes} bytes."
+                )
             break
         packet_bytes = read_buffer[current_pos : current_pos + packet_length_bytes]
         current_pos += packet_length_bytes

@@ -27,16 +27,19 @@ packet. CCSDS and fixed-length generators warn and drop an incomplete final reco
 
 - Standard seekable binary files are measured, rewound and read in full by default.
   Other readers that report seek support can also be measured and rewound, but
-  receive positive read sizes by default.
-- Streams without a known length, such as a response body, start at the current position
-  and read up to 4096 bytes at a time until EOF. Sockets use the same default.
+  receive positive read sizes by default. Ending before a measured length can produce a warning
+  even when the bytes read end on a packet boundary.
+- Streams without a known length, such as a response body or a standard binary file over a pipe,
+  start at the current position and read up to 4096 bytes at a time until EOF. Sockets use the same
+  default. Wrappers that conceal their pipe descriptor must correctly report whether they can seek.
 - Set `buffer_read_size_bytes` to a positive number to change the request size. Smaller
   reads reduce the size of each allocation but require more calls. This setting does
   not cap the total memory used by the parser or the resulting dataset.
 
 `create_dataset` accepts a single source or an iterable of sources. It also accepts paths.
 For a path with its own `open` method it uses `open("rb")`, allowing the path to manage
-its cache. It reads the entire file and closes the handle before decoding. For incremental
+its cache. Remote path objects that provide `open` and `joinpath` can work without a local
+filesystem name. It reads the entire file and closes the handle before decoding. For incremental
 reads, open the file yourself and pass the handle. You are responsible for closing any
 reader or socket you supply. Standard binary file objects are read through the open handle,
 even if they also implement the path protocol.

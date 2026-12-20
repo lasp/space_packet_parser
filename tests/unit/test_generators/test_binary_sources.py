@@ -1,6 +1,8 @@
 """Packet boundaries and ownership must be independent of how a binary source is read."""
 
+import gzip
 import io
+import os
 from itertools import islice
 
 import pytest
@@ -44,6 +46,29 @@ def test_unseekable_file():
         assert not source.closed
 
 
+def test_live_pipe_reads_past_initial_pending_bytes():
+    rfd, wfd = os.pipe()
+    with os.fdopen(rfd, "rb", buffering=0) as reader, os.fdopen(wfd, "wb", buffering=0) as writer:
+        writer.write(PACKET)
+        packets = ccsds_generator(reader, buffer_read_size_bytes=len(PACKET))
+        assert next(packets) == PACKET
+        writer.write(PACKET)
+        writer.close()
+        assert list(packets) == [PACKET]
+        assert not reader.closed
+
+
+def test_gzip_over_pipe_uses_sequential_reads():
+    rfd, wfd = os.pipe()
+    with os.fdopen(rfd, "rb", buffering=0) as reader:
+        with os.fdopen(wfd, "wb") as writer:
+            writer.write(gzip.compress(PACKET * 2))
+        with gzip.GzipFile(fileobj=reader) as stream:
+            assert list(ccsds_generator(stream)) == [PACKET, PACKET]
+            assert not stream.closed
+        assert not reader.closed
+
+
 def test_clean_eof_with_prefix():
     assert list(ccsds_generator(ShortReader(b"xy" + PACKET), skip_header_bytes=2)) == [PACKET]
     with pytest.warns(UserWarning, match="header"):
@@ -53,6 +78,20 @@ def test_clean_eof_with_prefix():
 def test_fixed_length_stream():
     packets = fixed_length_generator(ShortReader(b"abcdefgh"), packet_length_bytes=4)
     assert list(islice(packets, 3)) == [b"abcd", b"efgh"]
+
+
+@pytest.mark.parametrize("generator", [ccsds_generator, fixed_length_generator])
+def test_shorter_than_measured_source_ending_at_packet_boundary(generator):
+    class ShortenedFile(io.BytesIO):
+        def seek(self, offset, whence=0):
+            if offset == 0 and whence == io.SEEK_SET:
+                self.truncate(len(PACKET))
+            return super().seek(offset, whence)
+
+    options = {"packet_length_bytes": len(PACKET)} if generator is fixed_length_generator else {}
+    message = "before the expected" if options else "not enough to read a CCSDS header"
+    with ShortenedFile(PACKET * 2) as source, pytest.warns(UserWarning, match=message):
+        assert list(islice(generator(source, **options), 3)) == [PACKET]
 
 
 @pytest.mark.parametrize("source", [bytes, ShortReader])
@@ -143,6 +182,28 @@ def test_dataset_open_binary_handle_with_path(buffered, tmp_path, test_data_dir)
         )
         assert result[0]["PKT_VALUE"].values.tolist() == [2561]
         assert not handle.closed
+
+
+def test_dataset_remote_path_without_local_name(test_data_dir):
+    class RemotePath:
+        def joinpath(self, *parts):
+            raise AssertionError("The parser does not construct child paths")
+
+        def open(self, mode):
+            assert mode == "rb"
+            self.handle = io.BytesIO(b"\x00\x00\x0a\x01")
+            return self.handle
+
+    path = RemotePath()
+    result = xarr.create_dataset(
+        path,
+        test_data_dir / "test_xtce_4byte.xml",
+        packet_bytes_generator=fixed_length_generator,
+        generator_kwargs={"packet_length_bytes": 4},
+        parse_bytes_kwargs={"root_container_name": "PKT_CONTAINER"},
+    )
+    assert result[0]["PKT_VALUE"].values.tolist() == [2561]
+    assert path.handle.closed
 
 
 def test_empty_source_with_progress(capsys):

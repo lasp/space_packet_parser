@@ -325,9 +325,9 @@ def ccsds_generator(
             if not result:  # If there is verifiably no more data to add, break
                 break
             read_buffer += result
-        # Check for clean EOF before consuming any per-record prefix.
+        # An empty read before a measured end is still premature EOF.
         remaining = len(read_buffer) - current_pos
-        if not remaining:
+        if not remaining and total_length_bytes is None:
             break
         if remaining < skip_header_bytes + header_length_bytes:
             warnings.warn(
