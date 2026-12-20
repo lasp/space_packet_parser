@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Accept blocking binary readers, including non-seekable streams, as packet sources.
+  [#303](https://github.com/lasp/space_packet_parser/issues/303)
+
 - Add a runnable example, `examples/parsing_non_ccsds_packets.py`, demonstrating how to parse a
   packet format that has no CCSDS header by supplying a custom packet bytes generator that locates
   packets by a sync marker and reads a packet-defined length field. The Packet Bytes Generators
@@ -44,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [#287](https://github.com/lasp/space_packet_parser/issues/287)
 
 ### Fixed
+
+- Treat individual binary readers as single inputs to `create_dataset` and use path objects'
+  own openers for cache cleanup. Stop at clean EOF and discard incomplete fixed-length
+  records with a warning. [#303](https://github.com/lasp/space_packet_parser/issues/303)
 
 - `spp describe-xtce` and `spp parse` now fail as a usage error (exit code 2) when the XTCE document has
   no `SequenceContainer` matching `--root-container`, listing the containers that have no

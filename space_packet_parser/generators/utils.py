@@ -1,26 +1,50 @@
 """Utility functions for building packet generators."""
 
 import datetime as dt
+import errno
 import io
 import logging
+import os
 import socket
+import stat
+import tempfile
 import time
+from contextlib import AbstractContextManager
 from functools import singledispatch
 from os import PathLike
 from pathlib import Path
+from typing import BinaryIO, Protocol, TypeGuard
 
 logger = logging.getLogger(__name__)
 
 
+class BinaryReader(Protocol):
+    """A blocking binary source. A short read is valid and empty bytes signal EOF."""
+
+    def read(self, size: int, /) -> bytes: ...
+
+
+class OpenablePath(Protocol):
+    """A path with an opener that need not expose a local filesystem name."""
+
+    def open(self, mode: str, /) -> AbstractContextManager[BinaryIO]: ...
+
+    def joinpath(self, *parts: str) -> "OpenablePath": ...
+
+
+def _has_path_opener(source: object) -> TypeGuard[OpenablePath]:
+    return callable(getattr(source, "open", None)) and callable(getattr(source, "joinpath", None))
+
+
 @singledispatch
-def _read_packet_file(packet_file) -> bytes | io.BufferedIOBase | io.RawIOBase:
+def _read_packet_file(packet_file) -> bytes | BinaryReader | socket.socket:
     """Read a packet file or file-like object and return an object suitable for passing to a generator.
 
     Specifically this function prepares the input for use with _setup_binary_reader.
 
     Parameters
     ----------
-    packet_file : Union[str, Path, PathLike, io.BufferedIOBase, io.RawIOBase, bytes]
+    packet_file : Union[str, PathLike, OpenablePath, BinaryReader, socket.socket, bytes]
 
     Notes
     -----
@@ -28,14 +52,14 @@ def _read_packet_file(packet_file) -> bytes | io.BufferedIOBase | io.RawIOBase:
     This alleviates the need for generators to internally handle opening and closing files.
     For a more memory efficient approach, pass an opened file object.
     """
+    if isinstance(packet_file, socket.socket) or (
+        callable(getattr(packet_file, "read", None)) and not isinstance(packet_file, io.TextIOBase)
+    ):
+        return packet_file
+    if _has_path_opener(packet_file):
+        with packet_file.open("rb") as f:
+            return f.read()
     raise OSError(f"Unable to open and read packet_file type: {type(packet_file)}")
-
-
-@_read_packet_file.register(io.BufferedIOBase)
-@_read_packet_file.register(io.RawIOBase)
-def _read_packet_file_filelike(packet_file: io.BufferedIOBase | io.RawIOBase) -> io.BufferedIOBase | io.RawIOBase:
-    """File-like object, this can be passed directly to a generator."""
-    return packet_file
 
 
 @_read_packet_file.register
@@ -64,13 +88,15 @@ def _read_packet_file_path(packet_file: Path) -> bytes:
 
 
 @_read_packet_file.register
-def _read_packet_file_pathlike(packet_file: PathLike) -> bytes:
-    """PathLike file path (e.g. anything supporting the Path interface), open and read bytes.
-
-    Notes
-    -----
-    This is a bit inefficient as we have to read the entire file into memory, but it does ensure we close the file after reading.
-    """
+def _read_packet_file_pathlike(packet_file: PathLike) -> bytes | BinaryReader:
+    """Use a path's own opener so its close hook can release any local cache."""
+    if isinstance(packet_file, (io.BufferedIOBase, io.RawIOBase)):
+        # Explicitly prefer an open handle regardless of the order of its base classes.
+        return packet_file
+    opener = getattr(packet_file, "open", None)
+    if callable(opener):
+        with opener("rb") as f:
+            return f.read()
     with open(packet_file, "rb") as f:
         return f.read()
 
@@ -81,7 +107,7 @@ def _setup_binary_reader(binary_data, buffer_read_size_bytes=None) -> tuple:
 
     Parameters
     ----------
-    binary_data : Union[io.BufferedIOBase, socket.socket, bytes]
+    binary_data : Union[BinaryReader, socket.socket, bytes]
         The binary data source to read from.
     buffer_read_size_bytes : Optional[int]
         The number of bytes to read at a time from the source. If None, defaults to a sensible value based on the type of source.
@@ -94,24 +120,62 @@ def _setup_binary_reader(binary_data, buffer_read_size_bytes=None) -> tuple:
     -----
     This function does not handle pathlike objects. It expects objects to be opened and readable already.
     """
-    raise OSError(f"Unrecognized data source: {binary_data}")
+    read = getattr(binary_data, "read", None)
+    if not callable(read):
+        raise OSError(f"Unrecognized data source: {binary_data}")
 
+    def read_binary(size: int) -> bytes:
+        # Validate the actual read. Probing with read(0) is not supported by every stream.
+        chunk = read(size)
+        if not isinstance(chunk, bytes):
+            raise OSError("Packet data must be read in binary mode. Expected read(n) to return bytes.")
+        return chunk
 
-@_setup_binary_reader.register(io.BufferedIOBase)
-@_setup_binary_reader.register(io.RawIOBase)
-def _setup_binary_reader_filelike(binary_data: io.BufferedIOBase | io.RawIOBase, buffer_read_size_bytes=None) -> tuple:
-    """Set up a binary reader from a file-like object."""
-    read_buffer = b""
+    total_length_bytes = None
+    seekable = getattr(binary_data, "seekable", None)
+    seek = getattr(binary_data, "seek", None)
+    if callable(seekable) and callable(seek):
+        try:
+            measure = seekable() and not _is_pipe(binary_data)
+            if measure:
+                total_length_bytes = seek(0, io.SEEK_END)
+        except (io.UnsupportedOperation, NotImplementedError):
+            # Some streams support absolute seeks but cannot seek relative to EOF.
+            pass
+        else:
+            if measure:
+                seek(0, io.SEEK_SET)
+
+    # Only standard files are guaranteed to accept -1 for an unbounded read.
+    standard_file = total_length_bytes is not None and isinstance(binary_data, (io.BufferedIOBase, io.RawIOBase))
     if buffer_read_size_bytes is None:
-        # Default to a full read of the file
-        buffer_read_size_bytes = -1
-    total_length_bytes = binary_data.seek(0, io.SEEK_END)
-    binary_data.seek(0, 0)
-    read_bytes_from_source = binary_data.read
-    logger.info(
-        f"Creating packet generator from a filelike object, {binary_data}. Total length is {total_length_bytes} bytes"
-    )
-    return read_buffer, total_length_bytes, read_bytes_from_source, buffer_read_size_bytes
+        buffer_read_size_bytes = -1 if standard_file else 4096
+
+    logger.info("Creating packet generator from a reader. Total length in bytes: %s", total_length_bytes)
+    reader = read if standard_file else read_binary
+    return b"", total_length_bytes, reader, buffer_read_size_bytes
+
+
+def _is_pipe(reader: object) -> bool:
+    # Windows pipe descriptors can report seek support, and wrappers can forward that claim.
+    try:
+        fileno = getattr(reader, "fileno", None)
+        # A spooled file's fileno() forces a disk rollover, even when forwarded by a wrapper.
+        if not callable(fileno) or isinstance(getattr(fileno, "__self__", None), tempfile.SpooledTemporaryFile):
+            return False
+        fd = fileno()
+    except (AttributeError, NotImplementedError, TypeError, ValueError):
+        # Includes io.UnsupportedOperation and wrappers delegating to a reader without fileno.
+        return False
+    except OSError as exc:
+        # A failed rollover can leave the reader empty. Preserve the underlying I/O error.
+        if exc.errno not in (None, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise
+        return False
+    try:
+        return stat.S_ISFIFO(os.fstat(fd).st_mode)
+    except (OSError, OverflowError, TypeError, ValueError):
+        return False
 
 
 @_setup_binary_reader.register
@@ -143,7 +207,7 @@ def _setup_binary_reader_bytes(binary_data: bytes, buffer_read_size_bytes=None) 
 
 
 @_setup_binary_reader.register
-def _setup_binary_reader_textio(binary_data: io.TextIOWrapper, buffer_read_size_bytes=None):
+def _setup_binary_reader_textio(binary_data: io.TextIOBase, buffer_read_size_bytes=None):
     """Informative error if someone tries to pass a text file."""
     raise OSError("Packet data file opened in TextIO mode. You must open packet data in binary mode.")
 
@@ -177,8 +241,11 @@ def _print_progress(
     progress_char = "="
     bar_length = 20
 
-    if total_bytes is not None:  # If we actually have an endpoint (i.e. not using a socket)
-        percentage: str | int = int((current_bytes / total_bytes) * 100)  # Percent Completed Calculation
+    percentage: str | int
+    if total_bytes == 0:
+        percentage, progress = 100, bar_length
+    elif total_bytes is not None:
+        percentage = int((current_bytes / total_bytes) * 100)  # Percent Completed Calculation
         progress = int((bar_length * current_bytes) / total_bytes)  # Progress Done Calculation
     else:
         percentage = "???"

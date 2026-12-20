@@ -11,19 +11,18 @@ except ImportError as ie:
 
 import collections
 import logging
+import socket
 from collections.abc import Callable, Iterable
 from os import PathLike
-from pathlib import Path
-from typing import BinaryIO
 
 from space_packet_parser.exceptions import UnrecognizedPacketTypeError
 from space_packet_parser.generators import ccsds_generator
-from space_packet_parser.generators.utils import _read_packet_file
+from space_packet_parser.generators.utils import BinaryReader, OpenablePath, _has_path_opener, _read_packet_file
 from space_packet_parser.xtce import definitions, encodings, parameter_types
 
 logger = logging.getLogger(__name__)
 
-ReadableBinaryPacket = str | Path | PathLike | BinaryIO | bytes
+ReadableBinaryPacket = str | PathLike | OpenablePath | BinaryReader | socket.socket | bytes
 
 
 def _min_dtype_for_encoding(data_encoding: encodings.DataEncoding):
@@ -143,8 +142,9 @@ def create_dataset(
 
     Parameters
     ----------
-    packet_files : Union[str, Path, PathLike, io.BufferedIOBase, io.RawIOBase, bytes, Iterable[Union[str, Path, PathLike, io.BufferedIOBase, io.RawIOBase, bytes]]]
-        Packet files or file-like objects opened in binary mode. Accepts file paths (`str`, `Path`, `PathLike`), file-like objects (`io.BufferedIOBase`, `io.RawIOBase`), or raw bytes.
+    packet_files : ReadableBinaryPacket or iterable of ReadableBinaryPacket
+        A path, bytes, socket, or binary reader with a read(n) method, or an iterable of these sources.
+        Readers supplied by the caller remain open.
     xtce_packet_definition : Union[str, Path, PathLike, xtce.definitions.XtcePacketDefinition]
         Packet definition for parsing the packet data
     use_raw_values: bool
@@ -176,7 +176,12 @@ def create_dataset(
     if not isinstance(xtce_packet_definition, definitions.XtcePacketDefinition):
         xtce_packet_definition = definitions.XtcePacketDefinition.from_xtce(xtce_packet_definition)
 
-    if isinstance(packet_files, (str, Path, PathLike, BinaryIO, bytes)):
+    # A single file can also be iterable. Its lines are not packet boundaries.
+    if (
+        isinstance(packet_files, (str, PathLike, bytes, socket.socket))
+        or callable(getattr(packet_files, "read", None))
+        or _has_path_opener(packet_files)
+    ):
         packet_files = [packet_files]
 
     # Set up containers to store our data
