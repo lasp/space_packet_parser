@@ -258,6 +258,15 @@ class StringDataEncoding(DataEncoding):
         self.discrete_lookup_length = discrete_lookup_length
         self.length_linear_adjuster = length_linear_adjuster
 
+    @property
+    def _code_unit_bytes(self) -> int:
+        """Size, in bytes, of the smallest unit of the encoding. Characters always start on a multiple of this."""
+        if self.encoding.startswith("UTF-16"):
+            return 2
+        if self.encoding.startswith("UTF-32"):
+            return 4
+        return 1
+
     def _calculate_size(self, packet: spp.SpacePacket) -> int:
         """Calculate the size of the raw string buffer field
 
@@ -359,6 +368,10 @@ class StringDataEncoding(DataEncoding):
         elif self.termination_character is not None:
             try:
                 tchar_byte_index = raw_string_buffer.index(self.termination_character)
+                # In UTF-16 and UTF-32 the same bytes can also appear across two neighboring characters,
+                # so only accept a match that starts on a character boundary
+                while tchar_byte_index % self._code_unit_bytes != 0:
+                    tchar_byte_index = raw_string_buffer.index(self.termination_character, tchar_byte_index + 1)
             except ValueError as exc:
                 raise ValueError(
                     f"Reached the end of the raw string buffer {raw_string_buffer} without finding the "

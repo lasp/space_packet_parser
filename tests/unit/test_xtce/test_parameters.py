@@ -217,6 +217,45 @@ def test_unsupported_parameter_type_error(test_data_dir):
             "123X4".encode("UTF-16BE"),
             "123",
         ),
+        (
+            # Null terminator bytes also appear between the last character and the terminator
+            space_packet_parser.xtce.parameter_types.StringParameterType(
+                "TEST_STRING",
+                encodings.StringDataEncoding(
+                    fixed_raw_length=16 * 5, encoding="UTF-16LE", termination_character="0000"
+                ),
+            ),
+            "123\0X".encode("UTF-16LE"),
+            0,
+            "123\0X".encode("UTF-16LE"),
+            "123",
+        ),
+        (
+            # Same, but the match is between the first two characters (01 00 00 41)
+            space_packet_parser.xtce.parameter_types.StringParameterType(
+                "TEST_STRING",
+                encodings.StringDataEncoding(
+                    fixed_raw_length=16 * 3, encoding="UTF-16BE", termination_character="0000"
+                ),
+            ),
+            "\u0100A\0".encode("UTF-16BE"),
+            0,
+            "\u0100A\0".encode("UTF-16BE"),
+            "\u0100A",
+        ),
+        (
+            # Null terminator in a four byte encoding
+            space_packet_parser.xtce.parameter_types.StringParameterType(
+                "TEST_STRING",
+                encodings.StringDataEncoding(
+                    fixed_raw_length=32 * 5, encoding="UTF-32LE", termination_character="00000000"
+                ),
+            ),
+            "123\0X".encode("UTF-32LE"),
+            0,
+            "123\0X".encode("UTF-32LE"),
+            "123",
+        ),
         # Leading length test
         (
             space_packet_parser.xtce.parameter_types.StringParameterType(

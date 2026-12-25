@@ -61,6 +61,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   raises `IndexError` for inputs shorter than a full six-byte primary header and instead renders the
   bytes it has, so it is safe to use in diagnostic messages.
   [#276](https://github.com/lasp/space_packet_parser/issues/276)
+- Find the termination character of UTF-16 and UTF-32 strings only on character boundaries.
+  Previously a match across two neighboring characters was accepted, so for example any UTF-16LE
+  string of ASCII characters ending in a null character raised `UnicodeDecodeError`.
+  [#308](https://github.com/lasp/space_packet_parser/issues/308)
 
 ## [6.2.0] - 2026-09-13
 
