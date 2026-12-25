@@ -61,6 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   raises `IndexError` for inputs shorter than a full six-byte primary header and instead renders the
   bytes it has, so it is safe to use in diagnostic messages.
   [#276](https://github.com/lasp/space_packet_parser/issues/276)
+- Calibrate a raw value equal to the last point of a `SplineCalibrator` to that point's calibrated
+  value. Previously it raised `ValueError: True is not in list`.
+  [#306](https://github.com/lasp/space_packet_parser/issues/306)
 
 ## [6.2.0] - 2026-09-13
 

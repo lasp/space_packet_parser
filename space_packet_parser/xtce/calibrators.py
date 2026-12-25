@@ -184,7 +184,9 @@ class SplineCalibrator(Calibrator):
         """
         x = [float(p.raw) for p in self.points]
         y = [float(p.calibrated) for p in self.points]
-        if min(x) <= query_point <= max(x):
+        if query_point == max(x):
+            return y[-1]
+        if min(x) <= query_point < max(x):
             first_greater = [p.raw > query_point for p in self.points].index(True)
             return y[first_greater - 1]
         if query_point > max(x) and self.extrapolate:
@@ -232,7 +234,9 @@ class SplineCalibrator(Calibrator):
 
         x = [p.raw for p in self.points]
         y = [p.calibrated for p in self.points]
-        if min(x) <= query_point <= max(x):
+        if query_point == max(x):
+            return y[-1]
+        if min(x) <= query_point < max(x):
             first_greater = [p.raw > query_point for p in self.points].index(True)
             return linear_func(
                 query_point, x[first_greater - 1], x[first_greater], y[first_greater - 1], y[first_greater]

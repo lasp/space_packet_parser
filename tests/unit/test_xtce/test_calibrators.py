@@ -354,6 +354,8 @@ def test_spline_calibrator(elmaker, xtce_parser, xml_string: str, expectation):
         (-1, 0, True, 0.0),
         (-1, 0, False, 0.0),
         (1.5, 0, False, 3.0),
+        (2.0, 0, True, 2.0),
+        (2.0, 0, False, 2.0),
         (5.0, 0, False, CalibrationError()),
         (5.0, 0, True, 2.0),
         # First order
@@ -362,6 +364,8 @@ def test_spline_calibrator(elmaker, xtce_parser, xml_string: str, expectation):
         (-1, 1, True, 0.0),
         (-1, 1, False, 0.0),
         (1.5, 1, False, 2.25),
+        (2.0, 1, True, 2.0),
+        (2.0, 1, False, 2.0),
         (5.0, 1, False, CalibrationError()),
         (5.0, 1, True, 0.5),
     ],
