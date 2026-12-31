@@ -3,6 +3,7 @@
 import lxml.etree as ElementTree
 import pytest
 
+import space_packet_parser as spp
 from space_packet_parser.xtce import XTCE_1_2_XMLNS, calibrators, comparisons, encodings
 
 
@@ -155,6 +156,18 @@ def test_string_data_encoding(elmaker, xtce_parser, xml_string: str, expectation
         ((), {"byte_order": "invalid"}, ValueError, "If specified, byte order must be one of"),
         (
             (),
+            {"encoding": "UTF-16", "byte_order": "invalid", "fixed_raw_length": 32},
+            ValueError,
+            "If specified, byte order must be one of",
+        ),
+        (
+            (),
+            {"encoding": "UTF-16BE", "byte_order": "leastSignificantByteFirst", "fixed_raw_length": 32},
+            ValueError,
+            "conflicts with encoding",
+        ),
+        (
+            (),
             {"termination_character": "FF", "leading_length_size": 8},
             ValueError,
             "Got both a termination character and a leading size",
@@ -183,6 +196,26 @@ def test_string_data_encoding_validation(args, kwargs, expected_error, expected_
     """Test initialization errors for StringDataEncoding"""
     with pytest.raises(expected_error, match=expected_error_msg):
         encodings.StringDataEncoding(*args, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("encoding", "byte_order", "resolved_encoding"),
+    [
+        ("UTF-16", "mostSignificantByteFirst", "UTF-16BE"),
+        ("UTF-16", "leastSignificantByteFirst", "UTF-16LE"),
+        ("UTF-32", "mostSignificantByteFirst", "UTF-32BE"),
+        ("UTF-32", "leastSignificantByteFirst", "UTF-32LE"),
+    ],
+)
+def test_bare_utf_encoding_honors_byte_order(encoding, byte_order, resolved_encoding):
+    """Bare UTF-16/UTF-32 must decode using byte_order, not Python's BOM/LE default"""
+    raw = "AB".encode(resolved_encoding)
+    string_encoding = encodings.StringDataEncoding(
+        encoding=encoding, byte_order=byte_order, fixed_raw_length=len(raw) * 8
+    )
+    assert string_encoding.encoding == resolved_encoding
+    assert string_encoding.byte_order == byte_order
+    assert str(string_encoding.parse_value(spp.SpacePacket(binary_data=raw))) == "AB"
 
 
 @pytest.mark.parametrize(
