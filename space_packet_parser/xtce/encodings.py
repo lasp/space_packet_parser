@@ -203,21 +203,29 @@ class StringDataEncoding(DataEncoding):
             raise ValueError(
                 f"Got encoding={encoding} (uppercased). Encoding must be one of {self._supported_encodings}."
             )
+        if byte_order is not None and byte_order not in (
+            "leastSignificantByteFirst",
+            "mostSignificantByteFirst",
+        ):
+            raise ValueError(
+                "If specified, byte order must be one of `leastSignificantByteFirst`, `mostSignificantByteFirst`."
+            )
         self.encoding = encoding
-        if encoding not in ["US-ASCII", "ISO-8859-1", "Windows-1252", "UTF-8"]:  # for these, byte order doesn't matter
+        if encoding in ("UTF-16", "UTF-32"):
+            # Python's bare UTF-16/UTF-32 codecs look for a BOM and otherwise
+            # default to little-endian, but XTCE carries endianness in the
+            # byteOrder attribute and packet buffers have no BOM. Resolve to
+            # the explicit BE/LE codec so byte_order is honored.
             if byte_order is None:
-                if "LE" in encoding:
-                    self.byte_order = "leastSignificantByteFirst"
-                elif "BE" in encoding:
-                    self.byte_order = "mostSignificantByteFirst"
-                else:
-                    raise ValueError("Byte order must be specified for multi-byte character encodings.")
-        else:
+                raise ValueError("Byte order must be specified for multi-byte character encodings.")
             self.byte_order = byte_order
-            if self.byte_order and self.byte_order not in ("leastSignificantByteFirst", "mostSignificantByteFirst"):
-                raise ValueError(
-                    "If specified, byte order must be one of `leastSignificantByteFirst`, `mostSignificantByteFirst`."
-                )
+            self.encoding += "BE" if byte_order == "mostSignificantByteFirst" else "LE"
+        elif encoding.endswith(("BE", "LE")):
+            self.byte_order = "mostSignificantByteFirst" if encoding.endswith("BE") else "leastSignificantByteFirst"
+            if byte_order is not None and byte_order != self.byte_order:
+                raise ValueError(f"Byte order {byte_order!r} conflicts with encoding {encoding!r}.")
+        else:  # single-byte encodings / UTF-8: byte order doesn't matter
+            self.byte_order = byte_order
 
         if termination_character and leading_length_size:
             raise ValueError("Got both a termination character and a leading size for a string encoding.")
@@ -243,7 +251,7 @@ class StringDataEncoding(DataEncoding):
             # e.g. b'\x58' in utf-8 is "X"
             # b'\x21\00' in utf-16-le is "!"
             # b'\x00\x21' in utf-16-be is "!"
-            if len(self.termination_character.decode(encoding)) != 1:
+            if len(self.termination_character.decode(self.encoding)) != 1:
                 raise ValueError(
                     f"Termination character {termination_character} appears to be malformed. "
                     f"Expected a hex string representation of a single character, e.g. '58' for "
